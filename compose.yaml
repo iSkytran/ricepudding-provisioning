@@ -1,0 +1,66 @@
+name: ricepudding-provisioning
+
+services:
+  traefik:
+    image: traefik:v3.8.3
+    restart: unless-stopped
+    depends_on: [docker-api]
+    networks: [outbound, apps, discovery]
+    ports:
+      - host_ip: ${TAILSCALE_IP:?Set TAILSCALE_IP to the host's Tailscale IPv4 address}
+        published: "443"
+        target: 443
+        protocol: tcp
+    env_file: .env
+    volumes:
+      - certificates:/certificates
+      - type: bind
+        source: ./secrets
+        target: /run/dns-secrets
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - --entrypoints.https.address=:443
+      - --entrypoints.https.asdefault=true
+      - --entrypoints.https.http.tls=true
+      - --entrypoints.https.http.tls.certresolver=dns
+      - --entrypoints.https.http.tls.domains[0].main=*.${DEV_DOMAIN:?Set DEV_DOMAIN in .env}
+      - --providers.docker.endpoint=tcp://docker-api:2375
+      # The name constraint below is the opt-in gate.
+      - --providers.docker.exposedbydefault=true
+      - --providers.docker.network=dev-router
+      - '--providers.docker.constraints=LabelRegex(`dev-router.name`, `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\z`)'
+      - '--providers.docker.defaultrule=Host(`{{ index .Labels "dev-router.name" }}.${DEV_DOMAIN:?Set DEV_DOMAIN in .env}`)'
+      - --certificatesresolvers.dns.acme.email=${ACME_EMAIL:?Set ACME_EMAIL in .env}
+      - --certificatesresolvers.dns.acme.storage=/certificates/acme.json
+      - --certificatesresolvers.dns.acme.dnschallenge.provider=${ACME_DNS_PROVIDER:?Set ACME_DNS_PROVIDER in .env}
+
+  docker-api:
+    image: haproxy:3.2-alpine
+    restart: unless-stopped
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: bind
+        source: ${DOCKER_SOCKET:-/var/run/docker.sock}
+        target: /var/run/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    networks:
+      - discovery
+
+networks:
+  outbound:
+  apps:
+    name: dev-router
+    external: true
+  discovery:
+    internal: true
+
+volumes:
+  certificates:

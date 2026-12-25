@@ -1,0 +1,9 @@
+add table inet dev_router
+flush table inet dev_router
+
+table inet dev_router {
+    chain prerouting {
+        type filter hook prerouting priority mangle; policy accept;
+        ip daddr $dev_router_ip tcp dport 443 iifname != "tailscale0" drop
+    }
+}
